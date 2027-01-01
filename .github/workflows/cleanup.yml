@@ -1,56 +1,42 @@
 name: Clean up old build files
-
+# Deletes build artifacts older than a day, and old finished workflow runs, so the storage quota doesn't fill up.
 on:
   schedule:
     - cron: "17 3 * * *"
   workflow_dispatch:
     inputs:
       all:
-        description: Delete all workflow artifacts
+        description: "Delete ALL artifacts, not just old ones"
         type: boolean
         default: false
-
 permissions:
   actions: write
   contents: read
-
 jobs:
-  cleanup:
-    name: Remove expired artifacts and runs
+  clean:
     runs-on: ubuntu-latest
-    timeout-minutes: 15
     steps:
-      - name: Delete old artifacts
+      - name: Delete artifacts
         env:
           GH_TOKEN: ${{ github.token }}
-          GH_REPO: ${{ github.repository }}
-          DELETE_ALL: ${{ inputs.all }}
-        shell: bash
+          ALL: ${{ inputs.all }}
         run: |
           cutoff=$(date -u -d '1 day ago' +%s)
-          gh api --paginate "repos/$GH_REPO/actions/artifacts?per_page=100" \
-            --jq '.artifacts[] | "\(.id) \(.created_at)"' |
-          while read -r id created; do
-            created_at=$(date -u -d "$created" +%s)
-            if [[ "$DELETE_ALL" == "true" || "$created_at" -lt "$cutoff" ]]; then
-              echo "Deleting artifact $id created at $created"
-              gh api -X DELETE "repos/$GH_REPO/actions/artifacts/$id" || true
+          gh api --paginate "repos/${{ github.repository }}/actions/artifacts?per_page=100" \
+            --jq '.artifacts[] | "\(.id) \(.created_at)"' | while read -r id created; do
+            if [ "$ALL" = "true" ] || [ "$(date -u -d "$created" +%s)" -lt "$cutoff" ]; then
+              echo "deleting artifact $id ($created)"
+              gh api -X DELETE "repos/${{ github.repository }}/actions/artifacts/$id" || true
             fi
           done
-
-      - name: Delete completed runs older than seven days
+      - name: Delete old runs
         env:
           GH_TOKEN: ${{ github.token }}
-          GH_REPO: ${{ github.repository }}
-        shell: bash
         run: |
           cutoff=$(date -u -d '7 days ago' +%s)
-          gh api --paginate "repos/$GH_REPO/actions/runs?per_page=100&status=completed" \
-            --jq '.workflow_runs[] | "\(.id) \(.created_at)"' |
-          while read -r id created; do
-            created_at=$(date -u -d "$created" +%s)
-            if [[ "$created_at" -lt "$cutoff" ]]; then
-              echo "Deleting completed run $id created at $created"
-              gh api -X DELETE "repos/$GH_REPO/actions/runs/$id" || true
+          gh api --paginate "repos/${{ github.repository }}/actions/runs?per_page=100&status=completed" \
+            --jq '.workflow_runs[] | "\(.id) \(.created_at)"' | while read -r id created; do
+            if [ "$(date -u -d "$created" +%s)" -lt "$cutoff" ]; then
+              gh api -X DELETE "repos/${{ github.repository }}/actions/runs/$id" || true
             fi
           done
