@@ -364,6 +364,14 @@ object Net : LanHost, MeshHost {
         when (o.getString("k")) {
             "g" -> if (mergeGroup(o.getJSONObject("d"))) bcast(o, from)
             "p" -> if (mergePost(o.getJSONObject("d"))) bcast(o, from)
+            "d" -> {
+                val pid = o.getString("pid"); val p = posts[pid]
+                if (p != null && p.optString("by") == o.optString("by")) {
+                    posts.remove(pid)
+                    postImageFile(p)?.let { runCatching { it.delete() } }
+                    bcast(o, from); touch()
+                }
+            }
             "c" -> {
                 val p = posts[o.getString("pid")] ?: return
                 if (addComment(p, o.getJSONObject("d"))) { bcast(o, from); touch() }
@@ -1440,5 +1448,15 @@ object Net : LanHost, MeshHost {
         nm.notify((System.nanoTime() % 100000).toInt() + 10, NotificationCompat.Builder(app, "msg")
             .setSmallIcon(android.R.drawable.stat_notify_chat).setContentTitle(title).setContentText(text)
             .setDefaults(Notification.DEFAULT_ALL).setAutoCancel(true).setContentIntent(pi).build())
+    }
+
+    /** Deletes a post. Only the author may do this; the deletion propagates to the rest of the mesh. */
+    fun deletePost(pid: String) {
+        val p = posts[pid] ?: return
+        if (p.optString("by") != myId) return           // can't delete someone else's post
+        posts.remove(pid)
+        postImageFile(p)?.let { runCatching { it.delete() } }   // free the local copy of the image
+        bcast(JSONObject().put("k", "d").put("pid", pid).put("by", myId))
+        log("Deleted a post"); touch()
     }
 }
