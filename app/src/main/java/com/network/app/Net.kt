@@ -309,7 +309,10 @@ object Net : LanHost, MeshHost {
             notify("Friend nearby", "$pn is in range"); log("Friend $pn came in range")
         }
         groups.values.forEach { send(ep, w("g", it)) }
-        posts.values.forEach { send(ep, w("p", it)) }
+        posts.values.forEach { p ->
+            send(ep, w("p", sharedPost(p)))
+            offerPostImage(ep, p)
+        }
         msgs.values.toList().forEach { m ->
             val g = m.optString("g")
             if ((g.isNotEmpty() && g in joined) || (m.optString("to") == pid && m.optString("from") == myId)) {
@@ -358,7 +361,10 @@ object Net : LanHost, MeshHost {
         if (o.optString("k") == "bta") { Bt.remember(o.optString("bt")); return }      // a PC's Bluetooth address: dial it directly when Wi-Fi isn't shared
         when (o.getString("k")) {
             "g" -> if (mergeGroup(o.getJSONObject("d"))) bcast(o, from)
-            "p" -> if (mergePost(o.getJSONObject("d"))) bcast(o, from)
+            "p" -> {
+                val p = o.getJSONObject("d").also { it.remove("localImage") }
+                if (mergePost(p)) bcast(w("p", sharedPost(p)), from)
+            }
             "c" -> {
                 val p = posts[o.getString("pid")] ?: return
                 if (addComment(p, o.getJSONObject("d"))) { bcast(o, from); touch() }
@@ -366,6 +372,10 @@ object Net : LanHost, MeshHost {
             "l" -> {
                 val p = posts[o.getString("pid")] ?: return
                 if (mergeLike(p, o.getString("u"), o.getJSONObject("d"))) { bcast(o, from); touch() }
+            }
+            "r" -> {
+                val p = posts[o.getString("pid")] ?: return
+                if (mergeRepost(p, o.getString("u"), o.getJSONObject("d"))) { bcast(o, from); touch() }
             }
             "m" -> {
                 val m = o.getJSONObject("d"); val id = m.getString("id"); val g = m.optString("g")
@@ -376,6 +386,14 @@ object Net : LanHost, MeshHost {
             }
             "fo" -> {   // someone offers us a file: accept only what we want, and only once
                 val fid = o.getString("fid"); val g = o.optString("g"); val kind = o.getString("kind")
+                if (kind == "post-image") {
+                    val knownPost = posts.values.any { it.optString("imageFid") == fid }
+                    if (knownPost && o.optLong("size") in 1..(25L * 1024 * 1024) && imageFile(fid) == null && !offers.containsKey(fid)) {
+                        offers[fid] = JSONObject(o.toString()).put("from", from)
+                        send(from, JSONObject().put("k", "fa").put("fid", fid))
+                    }
+                    return
+                }
                 if (kind == "hsb") {                                           // high speed transfer going over Bluetooth / Nearby: only the one we accepted
                     if (!offers.containsKey(fid) && HighSpeed.expectsBt(o.optString("by"), o.optString("sid"))) { offers[fid] = o; send(from, JSONObject().put("k", "fa").put("fid", fid)) }
                     return
@@ -473,6 +491,7 @@ object Net : LanHost, MeshHost {
         if (ex == null) { posts[id] = d; touch(); return true }
         var ch = false; d.getJSONArray("comments").objs().forEach { if (addComment(ex, it)) ch = true }
         d.optJSONObject("likes")?.let { dl -> dl.keys().forEach { u -> if (mergeLike(ex, u, dl.getJSONObject(u))) ch = true } }
+        d.optJSONObject("reposts")?.let { dr -> dr.keys().forEach { u -> if (mergeRepost(ex, u, dr.getJSONObject(u))) ch = true } }
         if (ch) touch(); return ch
     }
     private fun addComment(p: JSONObject, c: JSONObject): Boolean {
@@ -481,6 +500,7 @@ object Net : LanHost, MeshHost {
         a.put(c); return true
     }
     private fun likes(p: JSONObject): JSONObject = p.optJSONObject("likes") ?: JSONObject().also { p.put("likes", it) }
+    private fun reposts(p: JSONObject): JSONObject = p.optJSONObject("reposts") ?: JSONObject().also { p.put("reposts", it) }
     private fun mergeLike(p: JSONObject, u: String, e: JSONObject): Boolean {
         val ex = likes(p).optJSONObject(u)
         if (ex == null || e.getLong("t") > ex.getLong("t")) { likes(p).put(u, e); return true }
@@ -490,6 +510,13 @@ object Net : LanHost, MeshHost {
     fun likeCount(p: JSONObject) = likeNames(p).size
     fun likers(p: JSONObject) = likeNames(p).joinToString(", ")
     fun liked(p: JSONObject) = likes(p).optJSONObject(myId)?.optBoolean("on") == true
+    private fun mergeRepost(p: JSONObject, u: String, e: JSONObject): Boolean {
+        val ex = reposts(p).optJSONObject(u)
+        if (ex == null || e.getLong("t") > ex.getLong("t")) { reposts(p).put(u, e); return true }
+        return false
+    }
+    fun reposted(p: JSONObject) = reposts(p).optJSONObject(myId)?.optBoolean("on") == true
+    fun repostCount(p: JSONObject) = reposts(p).keys().asSequence().count { reposts(p).optJSONObject(it)?.optBoolean("on") == true }
     fun toggleLike(pid: String) {
         val p = posts[pid] ?: return
         val on = !liked(p)
@@ -498,10 +525,42 @@ object Net : LanHost, MeshHost {
         bcast(JSONObject().put("k", "l").put("pid", pid).put("u", myId).put("d", e))
         log(if (on) "Liked a post" else "Removed a like"); touch()
     }
+    fun toggleRepost(pid: String) {
+        val p = posts[pid] ?: return
+        val e = JSONObject().put("n", myName).put("on", !reposted(p)).put("t", System.currentTimeMillis())
+        reposts(p).put(myId, e)
+        bcast(JSONObject().put("k", "r").put("pid", pid).put("u", myId).put("d", e))
+        log(if (e.getBoolean("on")) "Reposted a post" else "Removed a repost"); touch()
+    }
     fun post(text: String) {
         val p = JSONObject().put("id", UUID.randomUUID().toString()).put("by", myId).put("byName", myName)
-            .put("text", text).put("t", System.currentTimeMillis()).put("comments", JSONArray()).put("likes", JSONObject())
+            .put("text", text).put("t", System.currentTimeMillis()).put("comments", JSONArray()).put("likes", JSONObject()).put("reposts", JSONObject())
         posts[p.getString("id")] = p; log("Published a post"); bcast(w("p", p)); touch()
+    }
+    fun postImage(uri: Uri, caption: String) {
+        Thread {
+            var image: File? = null
+            try {
+                val type = app.contentResolver.getType(uri).orEmpty().lowercase()
+                if (!type.startsWith("image/")) throw IllegalArgumentException("Choose an image or GIF")
+                val ext = MimeTypeMap.getSingleton().getExtensionFromMimeType(type) ?: "jpg"
+                val fid = newFid()
+                image = copyIn(uri, fid, "image.$ext")
+                h.post {
+                    val p = JSONObject().put("id", UUID.randomUUID().toString()).put("by", myId).put("byName", myName)
+                        .put("text", caption).put("t", System.currentTimeMillis()).put("comments", JSONArray())
+                        .put("likes", JSONObject()).put("reposts", JSONObject()).put("image", image!!.absolutePath).put("imageFid", fid)
+                    posts[p.getString("id")] = p
+                    log("Published an image post")
+                    bcast(w("p", p))
+                    peers.keys.toList().forEach { offerPostImage(it, p) }
+                    touch()
+                }
+            } catch (e: Exception) {
+                image?.delete()
+                h.post { log("Couldn't publish image: ${e.message ?: "read failed"}") }
+            }
+        }.start()
     }
     fun comment(pid: String, text: String) {
         val p = posts[pid] ?: return
@@ -516,8 +575,20 @@ object Net : LanHost, MeshHost {
     private fun haveFid(fid: String) = received.any { it.optString("fid") == fid } || gfiles.any { it.getString("fid") == fid }
     private fun fileFor(fid: String): File? {
         val p = gfiles.firstOrNull { it.getString("fid") == fid }?.getString("path") ?: qrShares[fid]?.getString("path")
-        return (p?.let { File(it) } ?: tmpOut[fid] ?: dmOut[fid]?.first)?.takeIf { it.exists() }
+        return (p?.let { File(it) } ?: imageFile(fid) ?: tmpOut[fid] ?: dmOut[fid]?.first)?.takeIf { it.exists() }
     }
+    private fun imageFile(fid: String): File? {
+        val p = posts.values.firstOrNull { it.optString("imageFid") == fid } ?: return null
+        val path = if (p.optString("by") == myId) p.optString("image") else p.optString("localImage")
+        return path.takeIf { it.isNotEmpty() }?.let { File(it) }?.takeIf { it.isFile }
+    }
+    fun postImageFile(p: JSONObject): File? {
+        val fid = p.optString("imageFid")
+        if (fid.isNotEmpty()) return imageFile(fid)
+        if (p.optString("by") != myId) return null
+        return p.optString("image").takeIf { it.isNotEmpty() }?.let { File(it) }?.takeIf { it.isFile }
+    }
+    private fun sharedPost(p: JSONObject) = JSONObject(p.toString()).also { it.remove("localImage") }
     private fun nameOf(fid: String) = fileFor(fid)?.name?.substringAfter('_') ?: "file"
     /** QR text for a share: every file shared together (same "set") goes in ONE code: network://<owner>/<fid>,<fid>,... */
     fun qrText(fid: String): String {
@@ -541,6 +612,11 @@ object Net : LanHost, MeshHost {
         send(ep, JSONObject().put("k", "fo").put("fid", fid).put("kind", kind).put("g", g).put("name", name).put("size", size).put("by", myId).put("byName", myName))
     private fun offerRec(ep: String, r: JSONObject) = send(ep, JSONObject().put("k", "fo").put("fid", r.getString("fid")).put("kind", if (r.optBoolean("au")) "au" else "f")
         .put("g", r.getString("g")).put("name", r.getString("name")).put("size", File(r.getString("path")).length()).put("by", r.optString("by", myId)).put("byName", r.optString("byName", myName)))
+    private fun offerPostImage(ep: String, p: JSONObject) {
+        val fid = p.optString("imageFid")
+        val f = if (fid.isEmpty()) null else imageFile(fid)
+        if (f != null) offer(ep, fid, "post-image", "", f.name.substringAfter('_'), f.length())
+    }
     private fun offerToMembers(rec: JSONObject): Int {
         val mem = members(rec.getString("g")).keys; var n = 0
         peers.forEach { (ep, v) ->
@@ -716,6 +792,10 @@ object Net : LanHost, MeshHost {
         if (off.getString("kind") == "hf") {
             try { incoming.add(JSONObject().put("id", UUID.randomUUID().toString()).put("from", off.optString("byName")).put("entries", JSONArray(dst.readText()))) } catch (_: Exception) {}
             dst.delete(); notify("History received", "${off.optString("byName")} shared their history with you")
+        } else if (off.optString("kind") == "post-image") {
+            posts.values.filter { it.optString("imageFid") == fid }.forEach { it.put("localImage", dst.absolutePath) }
+            peers.keys.toList().forEach { offer(it, fid, "post-image", "", name, dst.length()) }
+            log("Received an image for the feed")
         } else if (!haveFid(fid)) {
             val pub = publicCopy(dst, name, g)
             received.add(JSONObject().put("fid", fid).put("name", name).put("path", dst.absolutePath).put("from", off.optString("byName")).put("g", g).put("pub", pub))

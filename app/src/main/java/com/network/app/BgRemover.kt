@@ -12,7 +12,9 @@ import android.net.Uri
 import android.os.Handler
 import android.os.Looper
 import android.provider.OpenableColumns
+import androidx.compose.material3.Text
 import androidx.compose.runtime.*
+import androidx.compose.ui.tooling.preview.Preview
 import com.google.android.gms.tasks.Tasks
 import com.google.mlkit.vision.common.InputImage
 import com.google.mlkit.vision.segmentation.Segmentation
@@ -565,4 +567,10 @@ object BgRemover {
             pool.shutdown(); pool.awaitTermination(1, TimeUnit.HOURS); ui(done)
         }.start()
     }
+}
+
+@Preview
+@Composable
+fun GreetingPreview() {
+    Text("Hello, Fast Compose!")
 }
