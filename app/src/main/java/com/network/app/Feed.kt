@@ -38,7 +38,7 @@ import java.io.File
     Box(Modifier.fillMaxSize()) {
         LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(bottom = 90.dp)) {
             // Sticky header — stays pinned while the feed scrolls underneath it.
-            items{
+            stickyHeader {
                 Surface(color = MaterialTheme.colorScheme.background, modifier = Modifier.fillMaxWidth()) {
                     Text("Feed", Modifier.padding(horizontal = 16.dp, vertical = 14.dp), style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold)
                 }
