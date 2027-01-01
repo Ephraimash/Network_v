@@ -8,7 +8,6 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
-import androidx.compose.foundation.lazy.stickyHeader
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.*
 import androidx.compose.material3.*
@@ -39,7 +38,7 @@ import java.io.File
     Box(Modifier.fillMaxSize()) {
         LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(bottom = 90.dp)) {
             // Sticky header — stays pinned while the feed scrolls underneath it.
-            stickyHeader {
+            items{
                 Surface(color = MaterialTheme.colorScheme.background, modifier = Modifier.fillMaxWidth()) {
                     Text("Feed", Modifier.padding(horizontal = 16.dp, vertical = 14.dp), style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold)
                 }
@@ -216,7 +215,7 @@ import java.io.File
                 )
             }
 
-            if (postError) Text("Couldn't save that image. Choose it again and retry.", Modifier.padding(horizontal = 16.dp, top = 8.dp), color = MaterialTheme.colorScheme.error)
+            if (postError) Text("Couldn't save that image. Choose it again and retry.", Modifier.padding(start = 16.dp, top = 8.dp, end = 16.dp), color = MaterialTheme.colorScheme.error)
 
             // Icon row pinned to the bottom, rising above the keyboard via imePadding on the parent column.
             Row(Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 8.dp), verticalAlignment = Alignment.CenterVertically) {
