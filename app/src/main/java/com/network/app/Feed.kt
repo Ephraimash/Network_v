@@ -29,7 +29,9 @@ import java.io.File
 /** Twitter-style feed, image/GIF posts only. */
 @OptIn(ExperimentalFoundationApi::class)
 @Composable fun ImageFeedTab(dm: (String) -> Unit) {
-    rv(); val cs = MaterialTheme.colorScheme
+    val feedVersion = rv()
+    val posts = remember(feedVersion) { Net.posts.values.sortedByDescending { it.getLong("t") } }
+    val cs = MaterialTheme.colorScheme
     val imageLoader = rememberFeedImageLoader()
     var composerOpen by remember { mutableStateOf(false) }
     var commentingOn by remember { mutableStateOf<String?>(null) }
@@ -40,11 +42,11 @@ import java.io.File
             // Sticky header — stays pinned while the feed scrolls underneath it.
             stickyHeader {
                 Surface(color = MaterialTheme.colorScheme.background, modifier = Modifier.fillMaxWidth()) {
-                    Text("Feed", Modifier.padding(horizontal = 16.dp, vertical = 14.dp), style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold)
+                    Text("Feed", Modifier.padding(horizontal = 16.dp, vertical = 18.dp), style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold)
                 }
             }
-            if (Net.posts.isEmpty()) item { Empty(Icons.Filled.Image, "Nothing here yet", "Image posts from people you meet show up here.") }
-            items(Net.posts.values.sortedByDescending { it.getLong("t") }, key = { it.getString("id") }) { p ->
+            if (posts.isEmpty()) item { Empty(Icons.Filled.Image, "Nothing here yet", "Image posts from people you meet show up here.") }
+            items(posts, key = { it.getString("id") }) { p ->
                 ImagePostRow(
                     p, dm, imageLoader,
                     onComment = { commentingOn = p.getString("id") },
