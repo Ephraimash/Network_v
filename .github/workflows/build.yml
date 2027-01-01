@@ -27,6 +27,9 @@ jobs:
         if: failure()
         run: |
           grep -E "^e: |What went wrong|error:" -A1 build.log | grep -v "^--$" | head -40 | while IFS= read -r l; do echo "::error::$l"; done
+      - name: Show Feed.kt around error
+        run: |
+          nl -ba app/src/main/java/com/network/app/Feed.kt | sed -n '212,224p'
       # Main download: a GitHub Release. Release files don't count against the Actions artifact storage quota.
       - name: Publish APK to the "latest" release
         if: github.ref == 'refs/heads/main' || github.ref == 'refs/heads/master'
