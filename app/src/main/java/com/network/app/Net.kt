@@ -47,6 +47,7 @@ object Net : LanHost, MeshHost {
     val groups = LinkedHashMap<String, JSONObject>()
     val joined = mutableSetOf<String>()
     val posts = LinkedHashMap<String, JSONObject>()
+    private val bookmarks = mutableSetOf<String>()
     val msgs = LinkedHashMap<String, JSONObject>()
     val history = LinkedHashMap<String, JSONObject>()
     val friends = LinkedHashMap<String, String>()   // deviceId -> last known name
@@ -84,6 +85,7 @@ object Net : LanHost, MeshHost {
             o.optJSONArray("gfiles")?.objs()?.let { gfiles.addAll(it) }
             o.optJSONArray("qr")?.objs()?.forEach { qrShares[it.getString("fid")] = it }
             fun strs(k: String) = o.optJSONArray(k)?.let { a -> (0 until a.length()).map { a.getString(it) } } ?: emptyList()
+            bookmarks.addAll(strs("bookmarks"))
             autoAccept.addAll(strs("auto")); declined.addAll(strs("declined")); histShared.addAll(strs("hshared"))
             o.optJSONObject("hstate")?.let { hs -> hs.keys().forEach { histState[it] = hs.getString(it) } }
             Mesh.ringIncoming = o.optBoolean("ring", true); WifiDirect.enabled = o.optBoolean("wfd", true); onboarded = o.optBoolean("onb")
@@ -109,6 +111,7 @@ object Net : LanHost, MeshHost {
         JSONObject().put("id", myId).put("name", myName)
             .put("groups", JSONArray(groups.values.toList())).put("joined", JSONArray(joined.toList()))
             .put("posts", JSONArray(posts.values.toList())).put("msgs", JSONArray(msgs.values.toList()))
+            .put("bookmarks", JSONArray(bookmarks.toList()))
             .put("history", JSONArray(history.values.toList())).put("incoming", JSONArray(incoming))
             .put("received", JSONArray(received)).put("gfiles", JSONArray(gfiles)).put("qr", JSONArray(qrShares.values.toList()))
             .put("auto", JSONArray(autoAccept.toList())).put("declined", JSONArray(declined.toList())).put("hshared", JSONArray(histShared.toList())).put("hstate", JSONObject(histState as Map<*, *>))
@@ -523,6 +526,12 @@ object Net : LanHost, MeshHost {
     fun likeCount(p: JSONObject) = likeNames(p).size
     fun likers(p: JSONObject) = likeNames(p).joinToString(", ")
     fun liked(p: JSONObject) = likes(p).optJSONObject(myId)?.optBoolean("on") == true
+    fun bookmarked(pid: String) = pid in bookmarks
+    fun toggleBookmark(pid: String) {
+        if (!posts.containsKey(pid)) return
+        if (!bookmarks.add(pid)) bookmarks.remove(pid)
+        touch()
+    }
     fun repostCount(p: JSONObject) = reposts(p).keys().asSequence().count { reposts(p).optJSONObject(it)?.optBoolean("on") == true }
     fun reposted(p: JSONObject) = reposts(p).optJSONObject(myId)?.optBoolean("on") == true
     fun toggleLike(pid: String) {
