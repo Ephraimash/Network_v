@@ -35,7 +35,7 @@ import java.io.File
     var commentingOn by remember { mutableStateOf<String?>(null) }
 
     Box(Modifier.fillMaxSize()) {
-        LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(horizontal = 16.dp, bottom = 90.dp)) {
+        LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(start = 16.dp, top = 0.dp, end = 16.dp, bottom = 90.dp)) {
             item { Box(Modifier.offset(x = (-16).dp)) { TabTitle("Feed") } }
             if (Net.posts.isEmpty()) item { Empty(Icons.Filled.Image, "Nothing here yet", "Image posts from people you meet show up here.") }
             items(Net.posts.values.sortedByDescending { it.getLong("t") }, key = { it.getString("id") }) { p ->
