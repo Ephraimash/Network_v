@@ -1,7 +1,6 @@
 package com.network.app
 
 import android.content.Intent
-import android.net.Uri
 import android.os.Build
 import android.os.Bundle
 import android.provider.OpenableColumns
@@ -19,10 +18,6 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.grid.GridCells
-import androidx.compose.foundation.lazy.grid.GridItemSpan
-import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
-import androidx.compose.foundation.lazy.grid.items
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.rememberScrollState
@@ -46,13 +41,10 @@ import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.AnnotatedString
-import androidx.compose.ui.text.SpanStyle
-import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardCapitalization
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
-import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
 import com.journeyapps.barcodescanner.ScanContract
@@ -150,7 +142,7 @@ private val tabs = listOf(NavTab("Chats", Icons.AutoMirrored.Filled.Chat), NavTa
             when (tab) {
                 0 -> ChatsTab({ chat = it }) { tab = 1 }
                 1 -> PeopleTab { chat = "u:$it" }
-                2 -> FeedTab { chat = "u:$it" }
+                2 -> ImageFeedTab { chat = "u:$it" }
                 3 -> ExtrasTab { if (it in setOf("editor", "anim")) StudioActivity.open(ctx, it) else if (it == "guard") com.network.app.guard.GuardActivity.open(ctx) else tool = it }
                 else -> MeTab { page = it }
             }
@@ -694,58 +686,6 @@ private sealed class ChatRow { class Day(val label: String) : ChatRow(); class M
     }
 }
 @Composable private fun PeopleLabel(t: String) = Text(t, Modifier.padding(start = 20.dp, top = 16.dp, bottom = 8.dp), style = MaterialTheme.typography.titleSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-
-// ---------------------------------------------------------------- feed
-@Composable fun FeedTab(dm: (String) -> Unit) {
-    rv(); val cs = MaterialTheme.colorScheme
-    var cf by remember { mutableStateOf<String?>(null) }; var draft by remember { mutableStateOf("") }
-    LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(start = 16.dp, end = 16.dp, bottom = 24.dp)) {
-        item { Box(Modifier.offset(x = (-16).dp)) { TabTitle("Feed") } }
-        item {
-            Panel(Modifier.fillMaxWidth()) {
-                Row(Modifier.padding(12.dp), verticalAlignment = Alignment.Top) {
-                    Avatar(Net.myName, 40.dp); Spacer(Modifier.width(10.dp))
-                    Column(Modifier.weight(1f)) {
-                        TextField(draft, { draft = it }, Modifier.fillMaxWidth(), placeholder = { Text("Share something with people nearby") }, minLines = 2,
-                            keyboardOptions = KeyboardOptions(capitalization = KeyboardCapitalization.Sentences),
-                            colors = TextFieldDefaults.colors(focusedIndicatorColor = Color.Transparent, unfocusedIndicatorColor = Color.Transparent, focusedContainerColor = Color.Transparent, unfocusedContainerColor = Color.Transparent))
-                        if (draft.isNotBlank()) Button({ Net.post(draft.trim()); draft = "" }, Modifier.align(Alignment.End)) { Text("Post") }
-                    }
-                }
-            }
-        }
-        if (Net.posts.isEmpty()) item { Empty(Icons.AutoMirrored.Filled.Article, "Nothing here yet", "Posts from people you meet stay here, even after they leave.") }
-        items(Net.posts.values.sortedByDescending { it.getLong("t") }, key = { it.getString("id") }) { p ->
-            rv()
-            val by = p.getString("by"); val near = Net.online(by); val liked = Net.liked(p); val lc = Net.likeCount(p)
-            val comments = p.getJSONArray("comments").objs()
-            Panel(Modifier.fillMaxWidth().padding(top = 12.dp)) {
-                Column(Modifier.padding(start = 14.dp, end = 6.dp, top = 14.dp, bottom = 4.dp)) {
-                    Row(verticalAlignment = Alignment.CenterVertically) {
-                        Avatar(p.getString("byName"), 40.dp, near); Spacer(Modifier.width(10.dp))
-                        Column(Modifier.weight(1f)) {
-                            Text(if (by == Net.myId) "You" else p.getString("byName"), fontWeight = FontWeight.SemiBold)
-                            Small(ago(p.getLong("t")))
-                        }
-                        if (by != Net.myId && !Net.friends.containsKey(by)) IconButton({ Net.addFriend(by, p.getString("byName")) }) { Icon(Icons.Filled.PersonAdd, "Add friend", tint = cs.onSurfaceVariant) }
-                    }
-                    Text(p.getString("text"), Modifier.padding(top = 10.dp, bottom = 6.dp, end = 8.dp), style = MaterialTheme.typography.bodyLarge)
-                    if (comments.isNotEmpty()) Column(Modifier.fillMaxWidth().padding(end = 8.dp, top = 4.dp).clip(RoundedCornerShape(12.dp)).background(cs.surfaceVariant).padding(10.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                        comments.forEach { c -> Text(buildAnnotatedString { withStyle(SpanStyle(fontWeight = FontWeight.SemiBold)) { append(c.getString("name") + "  ") }; append(c.getString("text")) }, style = MaterialTheme.typography.bodyMedium) }
-                    }
-                    Row(verticalAlignment = Alignment.CenterVertically) {
-                        IconButton({ Net.toggleLike(p.getString("id")) }) { Icon(if (liked) Icons.Filled.Favorite else Icons.Filled.FavoriteBorder, "Like", tint = if (liked) Color(0xFFE11D48) else cs.onSurfaceVariant) }
-                        if (lc > 0) Text("$lc", fontWeight = FontWeight.Medium, color = cs.onSurfaceVariant)
-                        if (near && by != Net.myId) IconButton({ cf = p.getString("id") }) { Icon(Icons.Filled.ChatBubbleOutline, "Comment", tint = cs.onSurfaceVariant) }
-                        Spacer(Modifier.weight(1f))
-                        if (by != Net.myId) TextButton({ dm(by) }) { Text("Message") }
-                    }
-                }
-            }
-        }
-    }
-    cf?.let { id -> Ask("Comment", { Net.comment(id, it) }, { cf = null }, ok = "Send") }
-}
 
 // ---------------------------------------------------------------- extras
 /** Parts of Network itself, reached from Extras. */
