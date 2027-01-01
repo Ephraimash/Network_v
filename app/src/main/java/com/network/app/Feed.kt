@@ -27,9 +27,11 @@ import coil.compose.AsyncImage
 import coil.decode.GifDecoder
 import java.io.File
 
-/** Twitter-style feed, image/GIF posts only. Replaces the old text-based FeedTab. */
+// ---------------------------------------------------------------- feed
+/** Image and GIF posts from nearby people, with comments, likes and reposts. */
 @Composable fun ImageFeedTab(dm: (String) -> Unit) {
     rv(); val cs = MaterialTheme.colorScheme; val ctx = LocalContext.current
+    // Keep the GIF-capable loader scoped to this tab and release it when the tab leaves composition.
     val imageLoader = remember(ctx) { ImageLoader.Builder(ctx).components { add(GifDecoder.Factory()) }.build() }
     DisposableEffect(imageLoader) { onDispose { imageLoader.shutdown() } }
     var composerOpen by remember { mutableStateOf(false) }
@@ -54,6 +56,7 @@ import java.io.File
     commentingOn?.let { id -> Ask("Comment", { Net.comment(id, it) }, { commentingOn = null }, ok = "Send") }
 }
 
+/** Resolves the locally available image copy and shows the post's social actions. */
 @Composable private fun ImagePostCard(p: org.json.JSONObject, dm: (String) -> Unit, imageLoader: ImageLoader, onComment: () -> Unit) {
     rv(); val cs = MaterialTheme.colorScheme
     val by = p.getString("by"); val near = Net.online(by)
@@ -110,7 +113,8 @@ import java.io.File
     }
 }
 
-/** Bottom sheet: pick from gallery (images/GIFs only) or take a photo, add an optional caption, post. */
+// ---------------------------------------------------------------- post composer
+/** Pick an image/GIF or take a photo, add an optional caption, and publish it. */
 @Composable private fun ImageComposerSheet(imageLoader: ImageLoader, onDismiss: () -> Unit) {
     val ctx = LocalContext.current
     var uri by remember { mutableStateOf<Uri?>(null) }
@@ -154,6 +158,8 @@ import java.io.File
     }
 }
 
+// ---------------------------------------------------------------- sharing
+/** Shares the app-owned image file with a temporary read grant. */
 private fun shareImage(ctx: android.content.Context, image: File, caption: String) {
     try {
         val uri = FileProvider.getUriForFile(ctx, "${ctx.packageName}.fileprovider", image)
