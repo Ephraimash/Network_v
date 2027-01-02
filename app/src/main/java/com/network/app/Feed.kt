@@ -11,6 +11,7 @@ import androidx.compose.foundation.gestures.detectTransformGestures
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.*
@@ -47,7 +48,7 @@ import coil.compose.AsyncImage
 import coil.decode.GifDecoder
 import java.io.File
 
-/** Twitter-style feed, image/GIF posts only. */
+/** Twitter-style feed, image/GIF posts only (captions may stand alone, with no image). */
 @OptIn(ExperimentalFoundationApi::class)
 @Composable fun ImageFeedTab(dm: (String) -> Unit) {
     val feedVersion = rv()
@@ -72,7 +73,7 @@ import java.io.File
                     }
                 }
             }
-            if (posts.isEmpty()) item { Empty(Icons.Filled.Image, "Nothing here yet", "Image posts from people you meet show up here.") }
+            if (posts.isEmpty()) item { Empty(Icons.Filled.Image, "Nothing here yet", "Posts from people you meet show up here.") }
             items(posts, key = { it.getString("id") }) { p ->
                 ImagePostRow(
                     p, dm, imageLoader,
@@ -89,7 +90,7 @@ import java.io.File
         ) { Icon(Icons.Filled.Add, "New post") }
     }
 
-    if (composerOpen) ImageComposerSheet(imageLoader, onDismiss = { composerOpen = false })
+    if (composerOpen) ComposerScreen(imageLoader, onDismiss = { composerOpen = false })
     commentingOn?.let { id -> CommentSheet(id, imageLoader, onDismiss = { commentingOn = null }) }
     fullscreenImage?.let { f -> FullscreenImageDialog(f, imageLoader, onDismiss = { fullscreenImage = null }) }
 }
@@ -139,6 +140,7 @@ import java.io.File
             }
         }
 
+        // Caption stands alone now — a post no longer requires an image.
         if (p.optString("text").isNotBlank()) Text(
             p.getString("text"),
             Modifier.padding(top = 8.dp),
@@ -151,11 +153,8 @@ import java.io.File
             modifier = Modifier.fillMaxWidth().padding(top = 10.dp).heightIn(max = 420.dp)
                 .clip(RoundedCornerShape(16.dp)).background(cs.surfaceVariant)
                 .clickable { onOpenImage(image) }
-        ) else if (p.optString("image").isNotEmpty()) {
-            Text("Image is still arriving", Modifier.padding(top = 10.dp), color = cs.onSurfaceVariant, fontFamily = plainFont)
-        }
+        )
 
-        // Twitter's real layout: Comment / Repost / Like clustered left, Bookmark + Share on the right.
         Row(Modifier.fillMaxWidth().padding(top = 6.dp), verticalAlignment = Alignment.CenterVertically) {
             ActionSlot(Icons.Outlined.ChatBubbleOutline, "Comment", count = commentCount, active = false, activeColor = cs.primary, onClick = onComment)
             Spacer(Modifier.width(28.dp))
@@ -183,14 +182,8 @@ import java.io.File
     }
 }
 
-/** Twitter-style compact action button: small tight icon, optional count, color-on-active. */
 @Composable private fun ActionSlot(
-    icon: ImageVector,
-    label: String?,
-    count: Int,
-    active: Boolean,
-    activeColor: Color,
-    onClick: () -> Unit
+    icon: ImageVector, label: String?, count: Int, active: Boolean, activeColor: Color, onClick: () -> Unit
 ) {
     val cs = MaterialTheme.colorScheme
     Row(verticalAlignment = Alignment.CenterVertically) {
@@ -198,25 +191,28 @@ import java.io.File
             Icon(icon, label, tint = if (active) activeColor else cs.onSurfaceVariant, modifier = Modifier.size(18.dp))
         }
         if (count > 0) Text(
-            "$count",
-            color = if (active) activeColor else cs.onSurfaceVariant,
-            style = MaterialTheme.typography.bodySmall,
-            fontFamily = FontFamily.Default
+            "$count", color = if (active) activeColor else cs.onSurfaceVariant,
+            style = MaterialTheme.typography.bodySmall, fontFamily = FontFamily.Default
         )
     }
 }
 
+/**
+ * Comment thread: each reply shows its author's name, and can itself be replied to — tapping "Reply"
+ * on a comment tags that reply with who it's addressed to, shown as a small "Replying to @name" line.
+ */
 @Composable private fun CommentSheet(postId: String, imageLoader: ImageLoader, onDismiss: () -> Unit) {
     rv(); val cs = MaterialTheme.colorScheme
     val post = Net.posts[postId]
     val comments = post?.optJSONArray("comments")
     val postImage = post?.let { Net.postImageFile(it) }
     var draft by remember { mutableStateOf("") }
+    var replyingTo by remember { mutableStateOf<Pair<String, String>?>(null) }   // commentId, name
 
     Dialog(onDismissRequest = onDismiss, properties = DialogProperties(usePlatformDefaultWidth = false)) {
         Surface(Modifier.fillMaxSize(), color = cs.background) {
             Column(Modifier.fillMaxSize().imePadding()) {
-                Row(Modifier.fillMaxWidth().height(56.dp).padding(horizontal = 8.dp), verticalAlignment = Alignment.CenterVertically) {
+                Row(Modifier.fillMaxWidth().statusBarsPadding().height(56.dp).padding(horizontal = 8.dp), verticalAlignment = Alignment.CenterVertically) {
                     IconButton(onDismiss) { Icon(Icons.Filled.ArrowBack, "Back") }
                     Text("Post", style = MaterialTheme.typography.titleLarge.copy(fontFamily = FontFamily.Default), fontWeight = FontWeight.Bold)
                 }
@@ -257,12 +253,28 @@ import java.io.File
                     } else {
                         items(comments.length()) { index ->
                             val comment = comments.getJSONObject(index)
-                            Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 12.dp), verticalAlignment = Alignment.Top) {
-                                Avatar(comment.optString("name"), 36.dp)
-                                Spacer(Modifier.width(10.dp))
-                                Column {
-                                    Text(comment.optString("name"), fontWeight = FontWeight.SemiBold)
-                                    Text(comment.optString("text"), Modifier.padding(top = 3.dp))
+                            val rname = comment.optString("rname")
+                            Column(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 10.dp)) {
+                                if (rname.isNotEmpty()) Text(
+                                    "Replying to @$rname", style = MaterialTheme.typography.bodySmall, color = cs.primary,
+                                    modifier = Modifier.padding(start = 46.dp, bottom = 2.dp)
+                                )
+                                Row(verticalAlignment = Alignment.Top) {
+                                    Avatar(comment.optString("name"), 36.dp)
+                                    Spacer(Modifier.width(10.dp))
+                                    Column(Modifier.weight(1f)) {
+                                        Row(verticalAlignment = Alignment.CenterVertically) {
+                                            Text(comment.optString("name"), fontWeight = FontWeight.SemiBold)
+                                            Spacer(Modifier.width(6.dp))
+                                            Text(ago(comment.optLong("t")), style = MaterialTheme.typography.bodySmall, color = cs.onSurfaceVariant)
+                                        }
+                                        Text(comment.optString("text"), Modifier.padding(top = 3.dp))
+                                        TextButton(
+                                            onClick = { replyingTo = comment.getString("id") to comment.optString("name") },
+                                            contentPadding = PaddingValues(0.dp),
+                                            modifier = Modifier.padding(top = 2.dp)
+                                        ) { Text("Reply", style = MaterialTheme.typography.bodySmall) }
+                                    }
                                 }
                             }
                             HorizontalDivider(color = cs.outlineVariant)
@@ -270,10 +282,38 @@ import java.io.File
                     }
                 }
 
-                Row(Modifier.fillMaxWidth().padding(12.dp), verticalAlignment = Alignment.CenterVertically) {
-                    TextField(draft, { draft = it }, Modifier.weight(1f), placeholder = { Text("Post your reply") })
-                    IconButton(enabled = draft.isNotBlank(), onClick = { Net.comment(postId, draft.trim()); draft = "" }) {
-                        Icon(Icons.Filled.Send, "Send", tint = cs.primary)
+                // Reply composer: shows who you're replying to (if anyone), rounded pill input, filled send button.
+                Column(Modifier.navigationBarsPadding()) {
+                    replyingTo?.let { (_, name) ->
+                        Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 6.dp), verticalAlignment = Alignment.CenterVertically) {
+                            Text("Replying to @$name", style = MaterialTheme.typography.bodySmall, color = cs.onSurfaceVariant, modifier = Modifier.weight(1f))
+                            IconButton({ replyingTo = null }, Modifier.size(20.dp)) { Icon(Icons.Filled.Close, "Cancel reply", tint = cs.onSurfaceVariant) }
+                        }
+                    }
+                    Row(Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 8.dp), verticalAlignment = Alignment.Bottom) {
+                        Avatar(Net.myName, 34.dp)
+                        Spacer(Modifier.width(8.dp))
+                        TextField(
+                            draft, { draft = it }, Modifier.weight(1f).clip(RoundedCornerShape(20.dp)),
+                            placeholder = { Text(replyingTo?.let { "Reply to @${it.second}" } ?: "Post your reply") },
+                            colors = TextFieldDefaults.colors(
+                                focusedContainerColor = cs.surfaceVariant, unfocusedContainerColor = cs.surfaceVariant,
+                                focusedIndicatorColor = Color.Transparent, unfocusedIndicatorColor = Color.Transparent
+                            ),
+                            maxLines = 4
+                        )
+                        Spacer(Modifier.width(8.dp))
+                        IconButton(
+                            enabled = draft.isNotBlank(),
+                            onClick = {
+                                Net.comment(postId, draft.trim(), replyingTo?.first, replyingTo?.second)
+                                draft = ""; replyingTo = null
+                            },
+                            modifier = Modifier.size(40.dp).clip(CircleShape)
+                                .background(if (draft.isNotBlank()) cs.primary else cs.surfaceVariant)
+                        ) {
+                            Icon(Icons.Filled.Send, "Send", tint = if (draft.isNotBlank()) cs.onPrimary else cs.onSurfaceVariant, modifier = Modifier.size(18.dp))
+                        }
                     }
                 }
             }
@@ -281,10 +321,6 @@ import java.io.File
     }
 }
 
-/**
- * Fullscreen, WhatsApp-Status-style image viewer: solid black (not just dimmed), system bars hidden
- * while open, pinch-to-zoom + drag-to-pan + double-tap, dismiss only via the X button or back gesture.
- */
 @Composable private fun FullscreenImageDialog(file: File, imageLoader: ImageLoader, onDismiss: () -> Unit) {
     Dialog(onDismiss, properties = DialogProperties(usePlatformDefaultWidth = false)) {
         val view = LocalView.current
@@ -337,9 +373,14 @@ import java.io.File
     }
 }
 
-/** Caption on top, icon row pinned just above the keyboard, image preview (uncropped) beneath. */
-@Composable private fun ImageComposerSheet(imageLoader: ImageLoader, onDismiss: () -> Unit) {
+/**
+ * Fullscreen composer (no longer a bottom sheet): a proper top bar with Cancel / Post, then the
+ * caption, optional image preview with a remove button, and Gallery/Camera pinned above the keyboard.
+ * A post may be text-only, image-only, or both — only at least one of the two is required.
+ */
+@Composable private fun ComposerScreen(imageLoader: ImageLoader, onDismiss: () -> Unit) {
     val ctx = LocalContext.current
+    val cs = MaterialTheme.colorScheme
     var uri by remember { mutableStateOf<Uri?>(null) }
     var caption by remember { mutableStateOf("") }
     var pendingCameraUri by remember { mutableStateOf<Uri?>(null) }
@@ -357,59 +398,88 @@ import java.io.File
             val u = FileProvider.getUriForFile(ctx, "${ctx.packageName}.fileprovider", f)
             pendingCameraUri = u
             takePicture.launch(u)
-        } catch (_: Exception) {
-            cameraError = true
-        }
+        } catch (_: Exception) { cameraError = true }
     }
     val requestCamera = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
         if (granted) launchCamera() else cameraError = true
     }
 
-    ModalBottomSheet(onDismiss) {
-        Column(Modifier.fillMaxWidth().imePadding()) {
-            TextField(
-                caption, { caption = it },
-                Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp),
-                placeholder = { Text("Add a caption") },
-                minLines = 2,
-                colors = TextFieldDefaults.colors(
-                    focusedIndicatorColor = Color.Transparent, unfocusedIndicatorColor = Color.Transparent,
-                    focusedContainerColor = Color.Transparent, unfocusedContainerColor = Color.Transparent
-                )
-            )
+    val canPost = (uri != null || caption.trim().isNotBlank()) && !posting
 
-            if (uri != null) {
-                AsyncImage(
-                    model = uri, imageLoader = imageLoader, contentDescription = "Selected image", contentScale = ContentScale.Fit,
-                    modifier = Modifier.fillMaxWidth().heightIn(max = 340.dp).padding(horizontal = 16.dp)
-                        .clip(RoundedCornerShape(16.dp)).background(MaterialTheme.colorScheme.surfaceVariant)
-                )
-            }
-
-            if (cameraError) Text("Couldn't open the camera. Allow camera access or choose an image from the gallery.", Modifier.padding(start = 16.dp, top = 8.dp, end = 16.dp), color = MaterialTheme.colorScheme.error)
-            if (postError) Text("Couldn't save that image. Choose it again and retry.", Modifier.padding(start = 16.dp, top = 8.dp, end = 16.dp), color = MaterialTheme.colorScheme.error)
-
-            Row(Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 8.dp), verticalAlignment = Alignment.CenterVertically) {
-                IconButton({ pickMedia.launch(androidx.activity.result.PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)) }) {
-                    Icon(Icons.Filled.Image, "Gallery")
+    Dialog(onDismissRequest = onDismiss, properties = DialogProperties(usePlatformDefaultWidth = false)) {
+        Surface(Modifier.fillMaxSize(), color = cs.background) {
+            Column(Modifier.fillMaxSize().imePadding()) {
+                // Top bar: Cancel on the left, Post pill on the right — no more pop-up sheet.
+                Row(
+                    Modifier.fillMaxWidth().statusBarsPadding().padding(horizontal = 12.dp, vertical = 8.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    IconButton(onDismiss) { Icon(Icons.Filled.Close, "Cancel") }
+                    Spacer(Modifier.weight(1f))
+                    Button(
+                        onClick = {
+                            posting = true; postError = false
+                            val text = caption.trim()
+                            val selected = uri
+                            if (selected != null) {
+                                Net.postImage(selected, text) { ok -> posting = false; if (ok) onDismiss() else postError = true }
+                            } else {
+                                Net.post(text); posting = false; onDismiss()
+                            }
+                        },
+                        enabled = canPost,
+                        shape = RoundedCornerShape(20.dp)
+                    ) { Text(if (posting) "Posting…" else "Post") }
                 }
-                IconButton({
-                    cameraError = false
-                    if (ContextCompat.checkSelfPermission(ctx, Manifest.permission.CAMERA) == PackageManager.PERMISSION_GRANTED) launchCamera()
-                    else requestCamera.launch(Manifest.permission.CAMERA)
-                }) { Icon(Icons.Filled.CameraAlt, "Camera") }
+                HorizontalDivider(color = cs.outlineVariant)
 
-                Spacer(Modifier.weight(1f))
-
-                Button({
-                    uri?.let { selected ->
-                        posting = true; postError = false
-                        Net.postImage(selected, caption.trim()) { ok ->
-                            posting = false
-                            if (ok) onDismiss() else postError = true
-                        }
+                Column(Modifier.weight(1f).fillMaxWidth().verticalScroll(rememberScrollState())) {
+                    Row(Modifier.fillMaxWidth().padding(16.dp)) {
+                        Avatar(Net.myName, 44.dp)
+                        Spacer(Modifier.width(10.dp))
+                        TextField(
+                            caption, { caption = it },
+                            Modifier.weight(1f),
+                            placeholder = { Text("What's happening?") },
+                            minLines = 3,
+                            colors = TextFieldDefaults.colors(
+                                focusedIndicatorColor = Color.Transparent, unfocusedIndicatorColor = Color.Transparent,
+                                focusedContainerColor = Color.Transparent, unfocusedContainerColor = Color.Transparent
+                            )
+                        )
                     }
-                }, enabled = uri != null && !posting) { Text(if (posting) "Posting…" else "Post") }
+
+                    if (uri != null) Box(Modifier.fillMaxWidth().padding(horizontal = 16.dp)) {
+                        AsyncImage(
+                            model = uri, imageLoader = imageLoader, contentDescription = "Selected image", contentScale = ContentScale.Fit,
+                            modifier = Modifier.fillMaxWidth().heightIn(max = 380.dp)
+                                .clip(RoundedCornerShape(16.dp)).background(cs.surfaceVariant)
+                        )
+                        IconButton(
+                            onClick = { uri = null },
+                            modifier = Modifier.align(Alignment.TopEnd).padding(8.dp).size(30.dp)
+                                .clip(CircleShape).background(Color.Black.copy(alpha = 0.6f))
+                        ) { Icon(Icons.Filled.Close, "Remove image", tint = Color.White, modifier = Modifier.size(16.dp)) }
+                    }
+
+                    if (cameraError) Text("Couldn't open the camera. Allow camera access or choose an image from the gallery.", Modifier.padding(horizontal = 16.dp, vertical = 8.dp), color = cs.error)
+                    if (postError) Text("Couldn't save that image. Choose it again and retry.", Modifier.padding(horizontal = 16.dp, vertical = 8.dp), color = cs.error)
+                }
+
+                HorizontalDivider(color = cs.outlineVariant)
+                Row(
+                    Modifier.fillMaxWidth().navigationBarsPadding().padding(horizontal = 12.dp, vertical = 8.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    IconButton({ pickMedia.launch(androidx.activity.result.PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)) }) {
+                        Icon(Icons.Filled.Image, "Gallery")
+                    }
+                    IconButton({
+                        cameraError = false
+                        if (ContextCompat.checkSelfPermission(ctx, Manifest.permission.CAMERA) == PackageManager.PERMISSION_GRANTED) launchCamera()
+                        else requestCamera.launch(Manifest.permission.CAMERA)
+                    }) { Icon(Icons.Filled.CameraAlt, "Camera") }
+                }
             }
         }
     }

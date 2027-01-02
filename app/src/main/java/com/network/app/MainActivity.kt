@@ -98,7 +98,14 @@ private val tabs = listOf(NavTab("Chats", Icons.AutoMirrored.Filled.Chat), NavTa
 @Composable fun App() {
     val ctx = LocalContext.current
     var name by remember { mutableStateOf(Net.myName) }
-    if (name.isBlank()) { NameScreen { Net.setName(it); name = it; startNet(ctx) }; return }
+    if (name.isBlank() || Net.myUsername.isBlank()) {
+        NameScreen { displayName, username ->
+            Net.setName(displayName)
+            Net.setUsername(username)
+            name = displayName
+            startNet(ctx)
+        }; return
+    }
     if (!Net.onboarded) { SetupScreen { Net.finishSetup(); startNet(ctx) }; return }
 
     var tab by rememberSaveable { mutableIntStateOf(0) }
@@ -152,8 +159,10 @@ private val tabs = listOf(NavTab("Chats", Icons.AutoMirrored.Filled.Chat), NavTa
 }
 
 // ---------------------------------------------------------------- first run
-@Composable fun NameScreen(ok: (String) -> Unit) {
-    var t by remember { mutableStateOf("") }
+@Composable fun NameScreen(ok: (String, String) -> Unit) {
+    var name by remember { mutableStateOf("") }
+    var username by remember { mutableStateOf("") }
+    val validUsername = Net.validUsername(username)
     Column(Modifier.fillMaxSize().systemBarsPadding().imePadding().padding(28.dp), horizontalAlignment = Alignment.CenterHorizontally) {
         Spacer(Modifier.weight(1f))
         Image(painterResource(R.drawable.ic_logo), null, Modifier.size(96.dp).clip(RoundedCornerShape(24.dp)))
@@ -161,10 +170,14 @@ private val tabs = listOf(NavTab("Chats", Icons.AutoMirrored.Filled.Chat), NavTa
         Text("Welcome to Network", style = MaterialTheme.typography.headlineSmall)
         Text("Chat, call and share with people around you. No internet needed.", Modifier.padding(top = 8.dp), textAlign = TextAlign.Center, color = MaterialTheme.colorScheme.onSurfaceVariant)
         Spacer(Modifier.height(32.dp))
-        OutlinedTextField(t, { t = it }, Modifier.fillMaxWidth(), label = { Text("Your name") }, singleLine = true, shape = RoundedCornerShape(16.dp),
+        OutlinedTextField(name, { name = it }, Modifier.fillMaxWidth(), label = { Text("Display name") }, singleLine = true, shape = RoundedCornerShape(16.dp),
             keyboardOptions = KeyboardOptions(capitalization = KeyboardCapitalization.Words))
+        Spacer(Modifier.height(12.dp))
+        OutlinedTextField(username, { username = it.lowercase().filter { c -> c in 'a'..'z' || c in '0'..'9' || c == '_' }.take(20) }, Modifier.fillMaxWidth(),
+            label = { Text("Username") }, prefix = { Text("@") }, supportingText = { Text("3–20 characters: lowercase letters, digits, underscore") }, singleLine = true,
+            isError = username.isNotEmpty() && !validUsername, shape = RoundedCornerShape(16.dp))
         Spacer(Modifier.weight(1f))
-        Button({ if (t.isNotBlank()) ok(t.trim()) }, Modifier.fillMaxWidth().height(52.dp), enabled = t.isNotBlank()) { Text("Continue") }
+        Button({ if (name.isNotBlank() && validUsername) ok(name.trim(), username.trim()) }, Modifier.fillMaxWidth().height(52.dp), enabled = name.isNotBlank() && validUsername) { Text("Continue") }
     }
 }
 
@@ -621,6 +634,9 @@ private sealed class ChatRow { class Day(val label: String) : ChatRow(); class M
 
 @Composable fun PeopleTab(openDm: (String) -> Unit) {
     rv(); val cs = MaterialTheme.colorScheme; val ctx = LocalContext.current; val gate = LocalNeeds.current
+    var usernameQuery by rememberSaveable { mutableStateOf("") }
+    var usernameResult by remember { mutableStateOf<String?>(null) }
+    var usernameMessage by remember { mutableStateOf("") }
     val vis = rememberLauncherForActivityResult(ActivityResultContracts.StartActivityForResult()) { }
     val users = Net.knownUsers()
     val reach = Mesh.reachable()
@@ -631,6 +647,47 @@ private sealed class ChatRow { class Day(val label: String) : ChatRow(); class M
     LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(bottom = 24.dp)) {
         item { TabTitle("People") { IconButton({ gate.ask(listOf(Need.NEARBY, Need.BLUETOOTH), "Turn on Bluetooth to be found") { vis.launch(Bt.discoverableIntent()) } }) { Icon(Icons.Filled.Visibility, "Let nearby phones find me") } } }
         item { ConnectionStrip() }
+        item {
+            Column(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp)) {
+                Text("Find by username", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold)
+                Spacer(Modifier.height(8.dp))
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    OutlinedTextField(
+                        usernameQuery,
+                        { usernameQuery = it.lowercase().filter { c -> c in 'a'..'z' || c in '0'..'9' || c == '_' }.take(20) },
+                        Modifier.weight(1f),
+                        placeholder = { Text("@username") },
+                        prefix = { Text("@") },
+                        singleLine = true,
+                        shape = RoundedCornerShape(14.dp)
+                    )
+                    Spacer(Modifier.width(8.dp))
+                    FilledTonalIconButton(
+                        enabled = usernameQuery.isNotBlank(),
+                        onClick = {
+                            val match = Mesh.findByUsernameHash(Net.usernameHashOf(usernameQuery))
+                            if (match != null) {
+                                usernameResult = match.first
+                                usernameMessage = "${match.second} found"
+                            } else {
+                                usernameResult = null
+                                usernameMessage = "No one found with that username nearby"
+                            }
+                        }
+                    ) { Icon(Icons.Filled.Search, "Search username") }
+                }
+                if (usernameMessage.isNotEmpty()) {
+                    Spacer(Modifier.height(8.dp))
+                    val matchId = usernameResult
+                    if (matchId != null) {
+                        Row(Modifier.fillMaxWidth().clip(RoundedCornerShape(12.dp)).background(cs.primaryContainer).clickable { openDm(matchId) }.padding(12.dp), verticalAlignment = Alignment.CenterVertically) {
+                            Text(usernameMessage, modifier = Modifier.weight(1f), color = cs.onPrimaryContainer)
+                            Icon(Icons.AutoMirrored.Filled.Chat, "Message", tint = cs.onPrimaryContainer)
+                        }
+                    } else Text(usernameMessage, color = cs.onSurfaceVariant, style = MaterialTheme.typography.bodySmall)
+                }
+            }
+        }
         if (nearby.isEmpty() && wfd.isEmpty()) item {
             Empty(Icons.Filled.People, "Nobody nearby yet", "People with Network show up here when they're close.") {
                 OutlinedButton({ gate.ask(listOf(Need.NEARBY, Need.BLUETOOTH), "Turn on Bluetooth to be found") { vis.launch(Bt.discoverableIntent()) } }) { Text("Let phones find me") }
@@ -779,7 +836,7 @@ private val extraApps = listOf(
 // ---------------------------------------------------------------- me
 @Composable fun MeTab(open: (String) -> Unit) {
     rv(); val ctx = LocalContext.current; val cs = MaterialTheme.colorScheme; val gate = LocalNeeds.current; Needs.tick
-    var rn by remember { mutableStateOf(false) }; var ipDlg by remember { mutableStateOf(false) }
+    var rn by remember { mutableStateOf(false) }; var ru by remember { mutableStateOf(false) }; var ipDlg by remember { mutableStateOf(false) }
     val vis = rememberLauncherForActivityResult(ActivityResultContracts.StartActivityForResult()) { }
     val bt = Net.btOn(); val wifi = wifiOn(ctx)
     LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(start = 16.dp, end = 16.dp, bottom = 24.dp)) {
@@ -790,9 +847,13 @@ private val extraApps = listOf(
                     Avatar(Net.myName, 60.dp); Spacer(Modifier.width(14.dp))
                     Column(Modifier.weight(1f)) {
                         Text(Net.myName, style = MaterialTheme.typography.titleLarge, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                        Text(if (Net.myUsername.isBlank()) "Username not set" else "@${Net.myUsername}", style = MaterialTheme.typography.bodyMedium, color = cs.onSurfaceVariant)
                         Small(if (Needs.radioPerms(ctx) && (bt || wifi)) "Visible to people nearby" else "Not visible right now")
                     }
-                    FilledTonalIconButton({ rn = true }) { Icon(Icons.Filled.Edit, "Change name", Modifier.size(20.dp)) }
+                    Column(horizontalAlignment = Alignment.End) {
+                        FilledTonalIconButton({ rn = true }) { Icon(Icons.Filled.Edit, "Change name", Modifier.size(20.dp)) }
+                        TextButton({ ru = true }, contentPadding = PaddingValues(horizontal = 4.dp, vertical = 0.dp)) { Text("Username") }
+                    }
                 }
             }
         }
@@ -874,6 +935,24 @@ private val extraApps = listOf(
     }
     if (ipDlg) Ask("Computer's address", { Net.connectIp(it); toast(ctx, "Connecting…") }, { ipDlg = false }, hint = "e.g. 192.168.1.20", ok = "Connect")
     if (rn) Ask("Your name", { Net.rename(it) }, { rn = false }, initial = Net.myName, ok = "Save")
+    if (ru) {
+        var username by rememberSaveable { mutableStateOf(Net.myUsername) }
+        AlertDialog(
+            onDismissRequest = { ru = false },
+            title = { Text("Username") },
+            text = {
+                OutlinedTextField(
+                    username,
+                    { username = it.lowercase().filter { c -> c in 'a'..'z' || c in '0'..'9' || c == '_' }.take(20) },
+                    prefix = { Text("@") }, singleLine = true, shape = RoundedCornerShape(14.dp),
+                    supportingText = { Text("3–20 characters: lowercase letters, digits, underscore") },
+                    isError = username.isNotEmpty() && !Net.validUsername(username)
+                )
+            },
+            confirmButton = { TextButton(enabled = Net.validUsername(username), onClick = { Net.setUsername(username); ru = false }) { Text("Save") } },
+            dismissButton = { TextButton({ ru = false }) { Text("Cancel") } }
+        )
+    }
 }
 
 @Composable fun MePage(key: String, back: () -> Unit) {

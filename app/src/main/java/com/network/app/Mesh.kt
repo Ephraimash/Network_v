@@ -10,6 +10,8 @@ import kotlin.random.Random
 interface MeshHost {
     val myId: String
     val myName: String
+    val myUsername: String
+    val usernameHash: String
     /** Live links: link id -> "deviceId|name". Only called on the main thread. */
     fun meshLinks(): Map<String, String>
     fun meshSendJson(link: String, o: JSONObject)
@@ -74,7 +76,7 @@ object Mesh {
     private var started = false
 
     // ---------------------------------------------------------------- presence and routing (main thread only)
-    class Peer(val id: String, var name: String, @Volatile var via: String, var hops: Int, @Volatile var seen: Long)
+    class Peer(val id: String, var name: String, var usernameHash: String, @Volatile var via: String, var hops: Int, @Volatile var seen: Long)
     private val reach = java.util.concurrent.ConcurrentHashMap<String, Peer>()
     /** Copy of the live links that the voice threads may read. */
     @Volatile private var links: Map<String, String> = emptyMap()
@@ -96,9 +98,10 @@ object Mesh {
     }
 
     private fun beat() { announce(); host.meshLater(8000) { beat() } }
+    fun rebroadcastPresence() { if (started) announce() }
     private fun announce() {
         if (host.myName.isBlank()) return
-        flood(JSONObject().put("k", "mp").put("src", host.myId).put("name", host.myName).put("hops", 0).put("mid", newMid()).put("v", host.appVersion), null)
+        flood(JSONObject().put("k", "mp").put("src", host.myId).put("name", host.myName).put("usernameHash", host.usernameHash).put("hops", 0).put("mid", newMid()).put("v", host.appVersion), null)
     }
     /** Call (on the main thread) whenever a link opens or closes. */
     fun linksChanged() {
@@ -119,11 +122,14 @@ object Mesh {
     }
     private fun flood(o: JSONObject, except: String?) { host.meshLinks().keys.filter { it != except }.forEach { host.meshSendJson(it, o) } }
 
-    private fun learn(src: String, name: String?, via: String, hops: Int) {
+    private fun learn(src: String, name: String?, usernameHash: String, via: String, hops: Int) {
         if (src == host.myId || src.isEmpty()) return
         val t = now(); val p = reach[src]
-        if (p == null) { reach[src] = Peer(src, name ?: "?", via, hops, t); host.meshChanged(); return }
-        if (!name.isNullOrEmpty() && name != p.name) { p.name = name; host.meshChanged() }
+        if (p == null) { reach[src] = Peer(src, name ?: "?", usernameHash, via, hops, t); host.meshChanged(); return }
+        var changed = false
+        if (!name.isNullOrEmpty() && name != p.name) { p.name = name; changed = true }
+        if (usernameHash.isNotEmpty() && usernameHash != p.usernameHash) { p.usernameHash = usernameHash; changed = true }
+        if (changed) host.meshChanged()
         // keep the shortest path; take another one if the current link closed or went quiet
         if (hops <= p.hops || p.via == via || t - p.seen > 20_000 || !host.meshLinks().containsKey(p.via)) { p.via = via; p.hops = hops }
         p.seen = t
@@ -148,6 +154,14 @@ object Mesh {
     }
     fun canReach(id: String) = nextHop(id) != null
 
+    fun findByUsernameHash(hash: String): Pair<String, String>? {
+        if (hash.isEmpty()) return null
+        val peer = reach.values.firstOrNull { it.usernameHash == hash && now() - it.seen < 25_000 }
+            ?: return null
+        if (!canReach(peer.id)) return null
+        return peer.id to peer.name
+    }
+
     /** Handles a mesh JSON message. Returns false if it isn't one. */
     fun handle(from: String, o: JSONObject): Boolean {
         if (!links.containsKey(from)) links = HashMap(host.meshLinks())
@@ -155,14 +169,14 @@ object Mesh {
             "mp" -> {
                 if (!fresh(o.optString("mid"))) return true
                 val hops = o.optInt("hops") + 1
-                learn(o.optString("src"), o.optString("name"), from, hops)
+                learn(o.optString("src"), o.optString("name"), o.optString("usernameHash"), from, hops)
                 if (o.optInt("v") > host.appVersion && host.appVersion > 0 && o.optString("src") != host.myId) host.peerVersion(o.optString("src"), o.optString("name"), o.optInt("v"))
                 if (hops < TTL) flood(JSONObject(o.toString()).put("hops", hops), from)
             }
             "mu" -> {
                 if (!fresh(o.optString("mid"))) return true
                 val ttl = o.optInt("ttl", 1)
-                learn(o.optString("src"), o.optString("name"), from, TTL - ttl + 1)
+                learn(o.optString("src"), o.optString("name"), o.optString("usernameHash"), from, TTL - ttl + 1)
                 if (o.optString("dst") == host.myId) {
                     val b = o.getJSONObject("b")
                     if (b.optString("t") == "data") { try { host.meshData(o.optString("src"), b.getJSONObject("d")) } catch (_: Exception) {} }

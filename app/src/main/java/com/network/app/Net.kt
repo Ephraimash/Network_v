@@ -33,6 +33,7 @@ import com.google.android.gms.nearby.Nearby
 import com.google.android.gms.nearby.connection.*
 import org.json.*
 import java.io.File
+import java.security.MessageDigest
 import java.util.UUID
 
 fun JSONArray.objs() = (0 until length()).map { getJSONObject(it) }
@@ -44,6 +45,8 @@ object Net : LanHost, MeshHost {
     private lateinit var cc: ConnectionsClient
     var ver by mutableIntStateOf(0)
     override var myId = ""; override var myName = ""
+    override var myUsername = ""
+    override val usernameHash get() = usernameHashOf(myUsername)
     val groups = LinkedHashMap<String, JSONObject>()
     val joined = mutableSetOf<String>()
     val posts = LinkedHashMap<String, JSONObject>()
@@ -74,6 +77,7 @@ object Net : LanHost, MeshHost {
         try {
             val o = JSONObject(try { store().readText() } catch (e: Exception) { File(store().parentFile, "net.json.tmp").readText() })
             myId = o.getString("id"); myName = o.optString("name")
+            myUsername = o.optString("username")
             o.getJSONArray("groups").objs().forEach { groups[it.getString("id")] = it }
             val j = o.getJSONArray("joined"); for (i in 0 until j.length()) joined.add(j.getString(i))
             o.getJSONArray("posts").objs().forEach { posts[it.getString("id")] = it }
@@ -108,7 +112,7 @@ object Net : LanHost, MeshHost {
         } catch (_: Exception) {} }
     }
     private fun buildJson(): String =
-        JSONObject().put("id", myId).put("name", myName)
+        JSONObject().put("id", myId).put("name", myName).put("username", myUsername).put("usernameHash", usernameHash)
             .put("groups", JSONArray(groups.values.toList())).put("joined", JSONArray(joined.toList()))
             .put("posts", JSONArray(posts.values.toList())).put("msgs", JSONArray(msgs.values.toList()))
             .put("bookmarks", JSONArray(bookmarks.toList()))
@@ -146,6 +150,25 @@ object Net : LanHost, MeshHost {
     }
     /** Groups people around us made that we haven't joined. */
     fun joinable() = groups.values.filter { it.getString("id") !in joined && it.getString("parent").isEmpty() && members(it.getString("id")).keys.any { m -> online(m) } }
+    fun normalizeUsername(username: String): String = username.trim().lowercase().filter { it in 'a'..'z' || it in '0'..'9' || it == '_' }
+    fun usernameHashOf(username: String): String {
+        val normalized = normalizeUsername(username).replace("_", "")
+        if (normalized.isEmpty()) return ""
+        val digest = MessageDigest.getInstance("SHA-256").digest(normalized.toByteArray(Charsets.UTF_8))
+        return digest.joinToString("") { "%02x".format(it) }.take(24)
+    }
+    fun validUsername(username: String): Boolean {
+        val normalized = normalizeUsername(username)
+        return normalized.length in 3..20 && normalized.all { it.isDigit() || it.isLowerCase() || it == '_' }
+    }
+    fun setUsername(username: String): Boolean {
+        val normalized = normalizeUsername(username)
+        if (!validUsername(normalized)) return false
+        myUsername = normalized
+        touch()
+        if (started) { startAdv(); Mesh.rebroadcastPresence() }
+        return true
+    }
     fun setName(n: String) { myName = n; touch() }
     /** Change display name; the unique id stays the same so friends still recognise you. */
     fun rename(n: String) {
@@ -585,9 +608,11 @@ object Net : LanHost, MeshHost {
             .put("text", text).put("image", "").put("t", System.currentTimeMillis()).put("comments", JSONArray()).put("likes", JSONObject()).put("reposts", JSONObject())
         posts[p.getString("id")] = p; log("Published a post"); bcast(w("p", p)); touch()
     }
-    fun comment(pid: String, text: String) {
+    fun comment(pid: String, text: String, replyTo: String? = null, replyToName: String? = null) {
         val p = posts[pid] ?: return
         val c = JSONObject().put("id", UUID.randomUUID().toString()).put("by", myId).put("name", myName).put("text", text).put("t", System.currentTimeMillis())
+        if (replyTo != null) c.put("rid", replyTo)
+        if (replyToName != null) c.put("rname", replyToName)
         addComment(p, c); bcast(JSONObject().put("k", "c").put("pid", pid).put("d", c)); log("Commented on a post"); touch()
     }
 
