@@ -1,6 +1,8 @@
 package com.network.app
 
 import android.graphics.Color.BLACK
+import android.Manifest
+import android.content.pm.PackageManager
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -9,7 +11,6 @@ import androidx.compose.foundation.gestures.detectTransformGestures
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
-import androidx.compose.foundation.lazy.stickyHeader
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.*
@@ -31,6 +32,7 @@ import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.core.content.FileProvider
+import androidx.core.content.ContextCompat
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
 import androidx.compose.ui.window.DialogWindowProvider
@@ -343,9 +345,25 @@ import java.io.File
     var pendingCameraUri by remember { mutableStateOf<Uri?>(null) }
     var posting by remember { mutableStateOf(false) }
     var postError by remember { mutableStateOf(false) }
+    var cameraError by remember { mutableStateOf(false) }
 
     val pickMedia = rememberLauncherForActivityResult(ActivityResultContracts.PickVisualMedia()) { picked -> if (picked != null) uri = picked }
     val takePicture = rememberLauncherForActivityResult(ActivityResultContracts.TakePicture()) { success -> if (success) uri = pendingCameraUri }
+    fun launchCamera() {
+        try {
+            val f = File(ctx.cacheDir, "post_${System.currentTimeMillis()}.jpg")
+            f.parentFile?.mkdirs()
+            if (!f.exists()) f.createNewFile()
+            val u = FileProvider.getUriForFile(ctx, "${ctx.packageName}.fileprovider", f)
+            pendingCameraUri = u
+            takePicture.launch(u)
+        } catch (_: Exception) {
+            cameraError = true
+        }
+    }
+    val requestCamera = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
+        if (granted) launchCamera() else cameraError = true
+    }
 
     ModalBottomSheet(onDismiss) {
         Column(Modifier.fillMaxWidth().imePadding()) {
@@ -368,6 +386,7 @@ import java.io.File
                 )
             }
 
+            if (cameraError) Text("Couldn't open the camera. Allow camera access or choose an image from the gallery.", Modifier.padding(start = 16.dp, top = 8.dp, end = 16.dp), color = MaterialTheme.colorScheme.error)
             if (postError) Text("Couldn't save that image. Choose it again and retry.", Modifier.padding(start = 16.dp, top = 8.dp, end = 16.dp), color = MaterialTheme.colorScheme.error)
 
             Row(Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 8.dp), verticalAlignment = Alignment.CenterVertically) {
@@ -375,9 +394,9 @@ import java.io.File
                     Icon(Icons.Filled.Image, "Gallery")
                 }
                 IconButton({
-                    val f = File(ctx.cacheDir, "post_${System.currentTimeMillis()}.jpg")
-                    val u = FileProvider.getUriForFile(ctx, "${ctx.packageName}.fileprovider", f)
-                    pendingCameraUri = u; takePicture.launch(u)
+                    cameraError = false
+                    if (ContextCompat.checkSelfPermission(ctx, Manifest.permission.CAMERA) == PackageManager.PERMISSION_GRANTED) launchCamera()
+                    else requestCamera.launch(Manifest.permission.CAMERA)
                 }) { Icon(Icons.Filled.CameraAlt, "Camera") }
 
                 Spacer(Modifier.weight(1f))
