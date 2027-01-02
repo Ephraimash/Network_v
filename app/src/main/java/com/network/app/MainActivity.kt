@@ -656,7 +656,7 @@ private sealed class ChatRow { class Day(val label: String) : ChatRow(); class M
                         usernameQuery,
                         { usernameQuery = it.lowercase().filter { c -> c in 'a'..'z' || c in '0'..'9' || c == '_' }.take(20) },
                         Modifier.weight(1f),
-                        placeholder = { Text("@username") },
+                        placeholder = { Text("username") },
                         prefix = { Text("@") },
                         singleLine = true,
                         shape = RoundedCornerShape(14.dp)
